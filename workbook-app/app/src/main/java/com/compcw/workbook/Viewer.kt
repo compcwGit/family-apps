@@ -196,7 +196,7 @@ fun ViewerScreen(store: Store, lesson: Lesson, onExit: () -> Unit, onFinished: (
         AlertDialog(
             onDismissRequest = {},
             title = { Text("참 잘했어요! ⭐", fontSize = 28.sp) },
-            text = { Text("오늘 공부 끝! 내일 또 만나요.", fontSize = 20.sp) },
+            text = { Text("공부 끝! 잘했어요.", fontSize = 20.sp) },
             confirmButton = { Button(onClick = onFinished) { Text("확인") } },
         )
     }

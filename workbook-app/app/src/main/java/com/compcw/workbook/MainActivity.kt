@@ -28,7 +28,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -52,7 +53,6 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.time.LocalDate
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -72,7 +72,6 @@ sealed interface Screen {
 fun App(store: Store) {
     var screen by remember { mutableStateOf<Screen>(Screen.Home) }
     var refresh by remember { mutableIntStateOf(0) }
-    var unlockAll by remember { mutableStateOf(false) }
     var update by remember { mutableStateOf<Updater.Info?>(null) }
     var updateMsg by remember { mutableStateOf("") }
     val appCtx = LocalContext.current
@@ -90,7 +89,6 @@ fun App(store: Store) {
         is Screen.Home -> HomeScreen(
             store = store,
             refresh = refresh,
-            unlockAll = unlockAll,
             update = update,
             updateMsg = updateMsg,
             onUpdate = {
@@ -118,8 +116,6 @@ fun App(store: Store) {
             BackHandler { refresh++; screen = Screen.Home }
             ParentScreen(
                 store = store,
-                unlockAll = unlockAll,
-                onUnlockAll = { unlockAll = it },
                 onBack = { refresh++; screen = Screen.Home },
             )
         }
@@ -130,7 +126,6 @@ fun App(store: Store) {
 fun HomeScreen(
     store: Store,
     refresh: Int,
-    unlockAll: Boolean,
     update: Updater.Info?,
     updateMsg: String,
     onUpdate: () -> Unit,
@@ -138,19 +133,18 @@ fun HomeScreen(
     onParent: () -> Unit,
 ) {
     var updatePin by remember { mutableStateOf(false) }
+    var pinDialog by remember { mutableStateOf(false) }
+    var tab by remember { mutableIntStateOf(0) }
     val lessons by produceState(emptyList<Lesson>(), refresh) {
         value = withContext(Dispatchers.IO) { store.lessons() }
     }
-    var pinDialog by remember { mutableStateOf(false) }
-    val todayIdx = if (lessons.isEmpty()) 0 else
-        (LocalDate.now().toEpochDay() - store.startDay).toInt().coerceIn(0, lessons.size - 1)
-    val unlockedTo = if (unlockAll) lessons.size - 1 else todayIdx
-    // 진행 표시용(완료 상태는 refresh 때마다 다시 읽는다)
-    val doneKey = refresh
+    // 학습 완료(다 했어요를 누른 것)와 학습 대기중으로 나눈다. 잠금 없이 모두 열 수 있다.
+    val pending = remember(lessons, refresh) { lessons.filter { !store.isDone(it.id) } }
+    val finished = remember(lessons, refresh) { lessons.filter { store.isDone(it.id) } }
 
     Column(Modifier.fillMaxSize().background(Color(0xFFFFF8E1)).padding(24.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("📚 오늘의 공부", fontSize = 34.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Text("📚 공부하기", fontSize = 34.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             TextButton(onClick = { pinDialog = true }) { Text("⚙ 부모님", fontSize = 16.sp) }
         }
         if (update != null) {
@@ -170,51 +164,55 @@ fun HomeScreen(
                 fontSize = 22.sp,
             )
         } else {
-            val today = lessons[todayIdx]
-            Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp)) {
-                Column(Modifier.padding(28.dp)) {
-                    Text("오늘 할 공부", fontSize = 18.sp)
-                    Text(today.title, fontSize = 32.sp, fontWeight = FontWeight.Bold)
-                    Text("${today.pageCount}쪽", fontSize = 20.sp)
-                    Spacer(Modifier.height(12.dp))
-                    val done = store.isDone(today.id) && doneKey >= 0
-                    Button(onClick = { onOpen(today) }) {
-                        Text(if (done) "⭐ 또 하기" else "시작하기", fontSize = 24.sp)
+            val next = pending.firstOrNull()
+            if (next != null) {
+                Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp)) {
+                    Column(Modifier.padding(28.dp)) {
+                        Text("다음에 할 공부", fontSize = 18.sp)
+                        Text(next.title, fontSize = 32.sp, fontWeight = FontWeight.Bold)
+                        Text("${next.pageCount}쪽", fontSize = 20.sp)
+                        Spacer(Modifier.height(12.dp))
+                        Button(onClick = { onOpen(next) }) { Text("시작하기", fontSize = 24.sp) }
                     }
                 }
+            } else {
+                Text("🎉 모든 공부를 다 했어요!", fontSize = 26.sp, fontWeight = FontWeight.Bold)
             }
             Spacer(Modifier.height(16.dp))
-            Text("나의 공부 기록", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+
+            TabRow(selectedTabIndex = tab) {
+                Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("학습 대기중 (${pending.size})", fontSize = 18.sp) })
+                Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("학습 완료 (${finished.size})", fontSize = 18.sp) })
+            }
+            val shown = if (tab == 0) pending else finished
+            if (shown.isEmpty()) {
+                Text(
+                    if (tab == 0) "대기 중인 공부가 없어요." else "아직 끝낸 공부가 없어요.",
+                    fontSize = 18.sp,
+                    modifier = Modifier.padding(16.dp),
+                )
+            }
             LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
-                itemsIndexed(lessons) { i, l ->
-                    val open = i <= unlockedTo
-                    val done = store.isDone(l.id) && doneKey >= 0
-                    val mark = when {
-                        done -> "⭐"
-                        !open -> "🔒"
-                        i == todayIdx -> "👉"
-                        else -> "📖"
-                    }
+                itemsIndexed(shown) { i, l ->
                     Column {
-                        if (l.folder.isNotEmpty() && (i == 0 || lessons[i - 1].folder != l.folder)) {
+                        if (l.folder.isNotEmpty() && (i == 0 || shown[i - 1].folder != l.folder)) {
                             Text("📁 ${l.folder}", fontSize = 16.sp, color = Color.Gray, modifier = Modifier.padding(top = 10.dp, start = 8.dp))
                         }
                         Row(
                             Modifier
                                 .fillMaxWidth()
                                 .padding(vertical = 4.dp)
-                                .clickable(enabled = open) { onOpen(l) }
+                                .clickable { onOpen(l) }
                                 .padding(8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text("${i + 1}일째", fontSize = 18.sp, modifier = Modifier.padding(end = 16.dp))
                             Text(
                                 l.title,
                                 fontSize = 20.sp,
-                                color = if (open) Color.Unspecified else Color.Gray,
                                 modifier = Modifier.weight(1f),
                             )
-                            Text(mark, fontSize = 24.sp)
+                            Text("${l.pageCount}쪽", fontSize = 16.sp, color = Color.Gray, modifier = Modifier.padding(end = 12.dp))
+                            Text(if (tab == 1) "⭐" else if (i == 0) "👉" else "📖", fontSize = 24.sp)
                         }
                     }
                 }
@@ -284,8 +282,6 @@ fun PinDialog(
 @Composable
 fun ParentScreen(
     store: Store,
-    unlockAll: Boolean,
-    onUnlockAll: (Boolean) -> Unit,
     onBack: () -> Unit,
 ) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
@@ -371,12 +367,8 @@ fun ParentScreen(
         }
         Text("순서는 폴더 없는 책 → 폴더별(이름순) → 파일 이름순이에요. 순서를 바꾸려면 폴더·파일 이름 앞에 01_, 02_ 를 붙이세요.", fontSize = 14.sp, color = Color.Gray)
 
-        Text("3. 진행", fontSize = 20.sp, fontWeight = FontWeight.Bold)
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Switch(checked = unlockAll, onCheckedChange = onUnlockAll)
-            Text("  모든 공부 잠금 해제 (앱을 닫으면 다시 잠겨요)", fontSize = 16.sp)
-        }
-        Button(onClick = { confirmReset = true }) { Text("오늘부터 1일째로 다시 시작") }
+        Text("3. 완료 기록", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        Button(onClick = { confirmReset = true }) { Text("완료 기록 모두 지우기") }
 
         Text("4. PIN 바꾸기", fontSize = 20.sp, fontWeight = FontWeight.Bold)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -416,9 +408,9 @@ fun ParentScreen(
     if (confirmReset) {
         AlertDialog(
             onDismissRequest = { confirmReset = false },
-            title = { Text("처음부터 다시 시작할까요?") },
-            text = { Text("완료 기록(⭐)이 지워지고 오늘이 1일째가 돼요. 아이가 쓴 필기는 그대로 남아요.") },
-            confirmButton = { Button(onClick = { store.resetProgress(); confirmReset = false; status = "1일째로 다시 시작했어요." }) { Text("다시 시작") } },
+            title = { Text("완료 기록을 모두 지울까요?") },
+            text = { Text("완료 기록(⭐)이 모두 지워지고 모든 공부가 다시 '학습 대기중'이 돼요. 아이가 쓴 필기는 그대로 남아요.") },
+            confirmButton = { Button(onClick = { store.resetProgress(); confirmReset = false; status = "완료 기록을 지웠어요." }) { Text("지우기") } },
             dismissButton = { TextButton(onClick = { confirmReset = false }) { Text("취소") } },
         )
     }
