@@ -18,7 +18,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -60,6 +60,11 @@ class MainActivity : ComponentActivity() {
         val store = Store(applicationContext)
         setContent { MaterialTheme { App(store) } }
     }
+}
+
+sealed interface HomeRow {
+    data class Header(val folder: String, val count: Int) : HomeRow
+    data class Item(val lesson: Lesson, val index: Int) : HomeRow
 }
 
 sealed interface Screen {
@@ -135,6 +140,7 @@ fun HomeScreen(
     var updatePin by remember { mutableStateOf(false) }
     var pinDialog by remember { mutableStateOf(false) }
     var tab by remember { mutableIntStateOf(0) }
+    var collapsed by remember { mutableStateOf(setOf<String>()) }
     val lessons by produceState(emptyList<Lesson>(), refresh) {
         value = withContext(Dispatchers.IO) { store.lessons() }
     }
@@ -192,27 +198,48 @@ fun HomeScreen(
                     modifier = Modifier.padding(16.dp),
                 )
             }
+            // 폴더 머리글을 누르면 그 폴더의 목록을 접거나 펼친다.
+            val rows = remember(shown, collapsed) {
+                val out = ArrayList<HomeRow>()
+                var last: String? = null
+                for ((i, l) in shown.withIndex()) {
+                    if (l.folder.isNotEmpty() && l.folder != last) {
+                        out.add(HomeRow.Header(l.folder, shown.count { it.folder == l.folder }))
+                    }
+                    last = l.folder
+                    if (l.folder.isEmpty() || l.folder !in collapsed) out.add(HomeRow.Item(l, i))
+                }
+                out
+            }
             LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
-                itemsIndexed(shown) { i, l ->
-                    Column {
-                        if (l.folder.isNotEmpty() && (i == 0 || shown[i - 1].folder != l.folder)) {
-                            Text("📁 ${l.folder}", fontSize = 16.sp, color = Color.Gray, modifier = Modifier.padding(top = 10.dp, start = 8.dp))
+                items(rows) { r ->
+                    when (r) {
+                        is HomeRow.Header -> {
+                            val closed = r.folder in collapsed
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 8.dp)
+                                    .clickable { collapsed = if (closed) collapsed - r.folder else collapsed + r.folder }
+                                    .padding(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(if (closed) "▶" else "▼", fontSize = 16.sp, modifier = Modifier.padding(end = 8.dp))
+                                Text("📁 ${r.folder}", fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                Text("${r.count}개", fontSize = 14.sp, color = Color.Gray)
+                            }
                         }
-                        Row(
+                        is HomeRow.Item -> Row(
                             Modifier
                                 .fillMaxWidth()
                                 .padding(vertical = 4.dp)
-                                .clickable { onOpen(l) }
+                                .clickable { onOpen(r.lesson) }
                                 .padding(8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(
-                                l.title,
-                                fontSize = 20.sp,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Text("${l.pageCount}쪽", fontSize = 16.sp, color = Color.Gray, modifier = Modifier.padding(end = 12.dp))
-                            Text(if (tab == 1) "⭐" else if (i == 0) "👉" else "📖", fontSize = 24.sp)
+                            Text(r.lesson.title, fontSize = 20.sp, modifier = Modifier.weight(1f))
+                            Text("${r.lesson.pageCount}쪽", fontSize = 16.sp, color = Color.Gray, modifier = Modifier.padding(end = 12.dp))
+                            Text(if (tab == 1) "⭐" else if (r.index == 0) "👉" else "📖", fontSize = 24.sp)
                         }
                     }
                 }
