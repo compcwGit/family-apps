@@ -18,6 +18,7 @@ data class Lesson(
     val start: Int,
     val endExclusive: Int,
     val title: String,
+    val folder: String = "",
 ) {
     val pageCount: Int get() = endExclusive - start
 }
@@ -75,30 +76,85 @@ class Store(private val ctx: Context) {
     }
 
     // ---- 책(PDF) 목록 ----
+    /** 책 이름 = 앱 안 기준 상대 경로(예: "한자/01_한자놀이.pdf"). 폴더 없이 바로 있으면 파일 이름만. */
     fun bookNames(): List<String> =
-        (booksDir.listFiles() ?: emptyArray())
+        booksDir.walkTopDown()
             .filter { it.isFile && it.name.endsWith(".pdf", ignoreCase = true) }
-            .map { it.name }
-            .sorted()
+            .map { it.relativeTo(booksDir).invariantSeparatorsPath }
+            .sortedWith(compareBy({ it.substringBeforeLast('/', "") }, { it }))
+            .toList()
+
+    // ---- 삭제한 책(다시 가져오지 않도록 기억) ----
+    private fun deletedSet(): Set<String> = sp.getStringSet("deleted", emptySet()) ?: emptySet()
+
+    fun deletedCount(): Int = deletedSet().size
+
+    /** 삭제한 목록을 비운다. 다음 가져오기 때 드라이브 폴더에 있는 PDF가 다시 들어온다. */
+    fun restoreDeleted() {
+        sp.edit().remove("deleted").apply()
+    }
+
+    /** 앱 안의 책과 그 필기·완료 기록·하루 분량 설정을 지운다. 드라이브 원본은 건드리지 않는다. */
+    fun deleteBook(book: String) {
+        val pages = pageCount(book)
+        for (p in 0 until pages) inkFile(book, p).delete()
+        val f = File(booksDir, book)
+        f.delete()
+        var parent = f.parentFile
+        while (parent != null && parent != booksDir && parent.isDirectory && (parent.list()?.isEmpty() == true)) {
+            parent.delete()
+            parent = parent.parentFile
+        }
+        val done = HashSet(sp.getStringSet("done", emptySet()) ?: emptySet())
+        done.removeAll { it.startsWith("$book#") }
+        val j = perDayJson()
+        j.remove(book)
+        val del = HashSet(deletedSet())
+        del.add(book)
+        sp.edit()
+            .putStringSet("done", done)
+            .putString("perday", j.toString())
+            .putStringSet("deleted", del)
+            .apply()
+        pageCounts.remove(book)
+    }
+
+    fun deleteFolder(folder: String) {
+        for (b in bookNames()) {
+            if (b.startsWith("$folder/")) deleteBook(b)
+        }
+    }
 
     /** 선택한 드라이브 폴더의 PDF를 앱 안으로 복사(오프라인에서도 열리게). 새로 복사한 개수 반환. */
     fun sync(): Int {
         val uri = treeUri ?: return 0
         val dir = DocumentFile.fromTreeUri(ctx, Uri.parse(uri)) ?: return 0
+        return syncDir(dir, "", deletedSet())
+    }
+
+    /** 하위 폴더까지 따라 들어가며 PDF를 복사한다. 앱에서 지운 책은 건너뛴다. */
+    private fun syncDir(dir: DocumentFile, prefix: String, skip: Set<String>): Int {
         var copied = 0
         for (f in dir.listFiles()) {
             val name = f.name ?: continue
+            if (f.isDirectory) {
+                copied += syncDir(f, "$prefix$name/", skip)
+                continue
+            }
             if (!f.isFile || !name.endsWith(".pdf", ignoreCase = true)) continue
-            val local = File(booksDir, name)
+            val rel = "$prefix$name"
+            if (rel in skip) continue
+            val local = File(booksDir, rel)
+            local.parentFile?.mkdirs()
             val remoteLen = f.length()
             if (local.exists() && (remoteLen == 0L || local.length() == remoteLen)) continue
-            val tmp = File(booksDir, "$name.part")
+            val tmp = File(local.parentFile, "$name.part")
             ctx.contentResolver.openInputStream(f.uri)?.use { input ->
                 tmp.outputStream().use { out -> input.copyTo(out) }
             } ?: continue
             if (local.exists()) local.delete()
             tmp.renameTo(local)
-            pageCounts.remove(name)
+            pageCounts.remove(rel)
             copied++
         }
         return copied
@@ -123,17 +179,18 @@ class Store(private val ctx: Context) {
         for (book in bookNames()) {
             val total = pageCount(book)
             if (total <= 0) continue
-            val name = book.removeSuffix(".pdf").removeSuffix(".PDF")
+            val name = book.substringAfterLast('/').removeSuffix(".pdf").removeSuffix(".PDF")
+            val folder = book.substringBeforeLast('/', "")
             val per = perDay(book)
             if (per <= 0 || per >= total) {
-                out.add(Lesson("$book#0", book, 0, total, name))
+                out.add(Lesson("$book#0", book, 0, total, name, folder))
             } else {
                 val n = (total + per - 1) / per
                 var s = 0
                 var k = 1
                 while (s < total) {
                     val e = minOf(s + per, total)
-                    out.add(Lesson("$book#$s", book, s, e, "$name ($k/$n)"))
+                    out.add(Lesson("$book#$s", book, s, e, "$name ($k/$n)", folder))
                     s = e
                     k++
                 }

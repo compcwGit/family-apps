@@ -195,22 +195,27 @@ fun HomeScreen(
                         i == todayIdx -> "👉"
                         else -> "📖"
                     }
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp)
-                            .clickable(enabled = open) { onOpen(l) }
-                            .padding(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("${i + 1}일째", fontSize = 18.sp, modifier = Modifier.padding(end = 16.dp))
-                        Text(
-                            l.title,
-                            fontSize = 20.sp,
-                            color = if (open) Color.Unspecified else Color.Gray,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Text(mark, fontSize = 24.sp)
+                    Column {
+                        if (l.folder.isNotEmpty() && (i == 0 || lessons[i - 1].folder != l.folder)) {
+                            Text("📁 ${l.folder}", fontSize = 16.sp, color = Color.Gray, modifier = Modifier.padding(top = 10.dp, start = 8.dp))
+                        }
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp)
+                                .clickable(enabled = open) { onOpen(l) }
+                                .padding(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("${i + 1}일째", fontSize = 18.sp, modifier = Modifier.padding(end = 16.dp))
+                            Text(
+                                l.title,
+                                fontSize = 20.sp,
+                                color = if (open) Color.Unspecified else Color.Gray,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(mark, fontSize = 24.sp)
+                        }
                     }
                 }
             }
@@ -290,13 +295,21 @@ fun ParentScreen(
     var perDay by remember { mutableStateOf(books.associateWith { store.perDay(it) }) }
     var confirmReset by remember { mutableStateOf(false) }
     var newPin by remember { mutableStateOf("") }
+    var deleteBook by remember { mutableStateOf<String?>(null) }
+    var deleteFolder by remember { mutableStateOf<String?>(null) }
+    var deletedCount by remember { mutableIntStateOf(store.deletedCount()) }
+
+    fun reloadBooks() {
+        books = store.bookNames()
+        perDay = books.associateWith { store.perDay(it) }
+        deletedCount = store.deletedCount()
+    }
 
     fun doSync() {
         scope.launch {
             status = "가져오는 중…"
             val n = withContext(Dispatchers.IO) { runCatching { store.sync() }.getOrElse { -1 } }
-            books = store.bookNames()
-            perDay = books.associateWith { store.perDay(it) }
+            reloadBooks()
             status = if (n < 0) "가져오기에 실패했어요. 폴더를 다시 골라 주세요." else "새로 가져온 파일 ${n}개 (전체 ${books.size}권)"
         }
     }
@@ -329,19 +342,34 @@ fun ParentScreen(
 
         Text("2. 책별 하루 분량 (0 = 한 권을 하루에)", fontSize = 20.sp, fontWeight = FontWeight.Bold)
         if (books.isEmpty()) Text("가져온 PDF가 없어요.")
+        var lastFolder: String? = null
         for (b in books) {
+            val folder = b.substringBeforeLast('/', "")
+            if (folder != lastFolder) {
+                lastFolder = folder
+                if (folder.isNotEmpty()) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("📁 $folder", fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { deleteFolder = folder }) { Text("폴더 삭제", color = Color.Red) }
+                    }
+                }
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(b.removeSuffix(".pdf"), fontSize = 18.sp)
+                    Text(b.substringAfterLast('/').removeSuffix(".pdf"), fontSize = 18.sp)
                     Text("전체 ${store.pageCount(b)}쪽", fontSize = 14.sp, color = Color.Gray)
                 }
                 val n = perDay[b] ?: 0
                 TextButton(onClick = { if (n > 0) { store.setPerDay(b, n - 1); perDay = perDay + (b to (n - 1)) } }) { Text("−", fontSize = 28.sp) }
                 Text(if (n == 0) "한 권" else "${n}쪽", fontSize = 20.sp, modifier = Modifier.padding(horizontal = 8.dp))
                 TextButton(onClick = { store.setPerDay(b, n + 1); perDay = perDay + (b to (n + 1)) }) { Text("+", fontSize = 28.sp) }
+                TextButton(onClick = { deleteBook = b }) { Text("삭제", color = Color.Red) }
             }
         }
-        Text("책 순서는 파일 이름순이에요. 순서를 바꾸려면 파일 이름 앞에 01_, 02_ 를 붙이세요.", fontSize = 14.sp, color = Color.Gray)
+        if (deletedCount > 0) {
+            Button(onClick = { store.restoreDeleted(); reloadBooks(); doSync() }) { Text("지운 워크북 ${deletedCount}개 다시 가져오기") }
+        }
+        Text("순서는 폴더 없는 책 → 폴더별(이름순) → 파일 이름순이에요. 순서를 바꾸려면 폴더·파일 이름 앞에 01_, 02_ 를 붙이세요.", fontSize = 14.sp, color = Color.Gray)
 
         Text("3. 진행", fontSize = 20.sp, fontWeight = FontWeight.Bold)
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -362,6 +390,27 @@ fun ParentScreen(
             )
             Button(onClick = { if (newPin.length == 4) { store.pin = newPin; newPin = ""; status = "PIN을 바꿨어요." } }) { Text("변경") }
         }
+    }
+
+    val delBook = deleteBook
+    if (delBook != null) {
+        AlertDialog(
+            onDismissRequest = { deleteBook = null },
+            title = { Text("이 워크북을 지울까요?") },
+            text = { Text("${delBook.substringAfterLast('/').removeSuffix(".pdf")}\n\n이 앱에서만 지워져요(드라이브 원본은 그대로). 아이가 쓴 필기와 완료 기록도 함께 지워지고, 지운 뒤에는 다시 가져오지 않아요.") },
+            confirmButton = { Button(onClick = { store.deleteBook(delBook); deleteBook = null; reloadBooks() }) { Text("지우기") } },
+            dismissButton = { TextButton(onClick = { deleteBook = null }) { Text("취소") } },
+        )
+    }
+    val delFolder = deleteFolder
+    if (delFolder != null) {
+        AlertDialog(
+            onDismissRequest = { deleteFolder = null },
+            title = { Text("폴더 전체를 지울까요?") },
+            text = { Text("📁 $delFolder 안의 워크북 전부가 이 앱에서 지워져요(드라이브 원본은 그대로). 필기와 완료 기록도 함께 지워지고, 지운 뒤에는 다시 가져오지 않아요.") },
+            confirmButton = { Button(onClick = { store.deleteFolder(delFolder); deleteFolder = null; reloadBooks() }) { Text("지우기") } },
+            dismissButton = { TextButton(onClick = { deleteFolder = null }) { Text("취소") } },
+        )
     }
 
     if (confirmReset) {
