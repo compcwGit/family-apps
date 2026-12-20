@@ -40,6 +40,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -72,11 +73,17 @@ fun App(store: Store) {
     var screen by remember { mutableStateOf<Screen>(Screen.Home) }
     var refresh by remember { mutableIntStateOf(0) }
     var unlockAll by remember { mutableStateOf(false) }
+    var update by remember { mutableStateOf<Updater.Info?>(null) }
+    var updateMsg by remember { mutableStateOf("") }
+    val appCtx = LocalContext.current
+    val scope = rememberCoroutineScope()
 
     // 앱을 열 때마다 드라이브 폴더에서 새 PDF를 가져온다(실패해도 무시).
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) { runCatching { store.sync() } }
         refresh++
+        // 새 버전이 있는지 확인(인터넷이 없으면 조용히 넘어감)
+        update = withContext(Dispatchers.IO) { runCatching { Updater.check() }.getOrNull() }
     }
 
     when (val s = screen) {
@@ -84,6 +91,17 @@ fun App(store: Store) {
             store = store,
             refresh = refresh,
             unlockAll = unlockAll,
+            update = update,
+            updateMsg = updateMsg,
+            onUpdate = {
+                val info = update
+                if (info != null) scope.launch {
+                    updateMsg = "새 버전을 받는 중…"
+                    val f = withContext(Dispatchers.IO) { runCatching { Updater.download(appCtx, info) }.getOrNull() }
+                    updateMsg = if (f == null) "받기에 실패했어요. 잠시 뒤 다시 해 보세요."
+                    else if (Updater.install(appCtx, f)) "" else "'이 앱의 설치 허용'을 켠 뒤 다시 눌러 주세요."
+                }
+            },
             onOpen = { screen = Screen.Viewer(it) },
             onParent = { screen = Screen.Parent },
         )
@@ -113,9 +131,13 @@ fun HomeScreen(
     store: Store,
     refresh: Int,
     unlockAll: Boolean,
+    update: Updater.Info?,
+    updateMsg: String,
+    onUpdate: () -> Unit,
     onOpen: (Lesson) -> Unit,
     onParent: () -> Unit,
 ) {
+    var updatePin by remember { mutableStateOf(false) }
     val lessons by produceState(emptyList<Lesson>(), refresh) {
         value = withContext(Dispatchers.IO) { store.lessons() }
     }
@@ -131,6 +153,15 @@ fun HomeScreen(
             Text("📚 오늘의 공부", fontSize = 34.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             TextButton(onClick = { pinDialog = true }) { Text("⚙ 부모님", fontSize = 16.sp) }
         }
+        if (update != null) {
+            Card(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("🔄 새 버전이 있어요 (부모님이 눌러 주세요)", fontSize = 16.sp, modifier = Modifier.weight(1f))
+                    Button(onClick = { updatePin = true }) { Text("업데이트") }
+                }
+            }
+        }
+        if (updateMsg.isNotEmpty()) Text(updateMsg, fontSize = 14.sp)
         Spacer(Modifier.height(12.dp))
 
         if (lessons.isEmpty()) {
@@ -184,6 +215,16 @@ fun HomeScreen(
                 }
             }
         }
+    }
+
+    if (updatePin) {
+        PinDialog(
+            firstTime = store.pin.isEmpty(),
+            check = { it == store.pin },
+            onSetPin = { store.pin = it },
+            onOk = { updatePin = false; onUpdate() },
+            onCancel = { updatePin = false },
+        )
     }
 
     if (pinDialog) {
@@ -277,6 +318,7 @@ fun ParentScreen(
             Text("부모님 설정", fontSize = 28.sp, fontWeight = FontWeight.Bold)
         }
 
+        Text("앱 버전 ${BuildConfig.VERSION_CODE}", fontSize = 14.sp, color = Color.Gray)
         Text("1. 워크북 폴더", fontSize = 20.sp, fontWeight = FontWeight.Bold)
         Text(if (store.treeUri == null) "아직 폴더를 고르지 않았어요." else "폴더 선택됨 (앱을 열 때마다 새 PDF를 자동으로 가져와요)")
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {

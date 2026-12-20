@@ -21,13 +21,25 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.9
-      - run: gradle assembleDebug --no-daemon
+      - name: 서명 키 준비 (Secrets 에 있을 때만)
+        env:
+          KS_B64: ${{ secrets.WORKBOOK_KEYSTORE_B64 }}
+          KS_PW: ${{ secrets.WORKBOOK_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$KS_B64" ] && [ -n "$KS_PW" ]; then
+            echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/workbook.keystore"
+            echo "WORKBOOK_KEYSTORE=$RUNNER_TEMP/workbook.keystore" >> "$GITHUB_ENV"
+            echo "WORKBOOK_KEYSTORE_PASSWORD=$KS_PW" >> "$GITHUB_ENV"
+          else
+            echo "::warning::서명 키 Secrets(WORKBOOK_KEYSTORE_B64, WORKBOOK_KEYSTORE_PASSWORD)가 없어 임시 키로 빌드합니다. Release 는 올리지 않습니다."
+          fi
+      - run: gradle assembleDebug --no-daemon -Pvcode=${{ github.run_number }}
       - uses: actions/upload-artifact@v4
         with:
           name: workbook-debug-apk
           path: workbook-app/app/build/outputs/apk/debug/app-debug.apk
       - name: Release 에 APK 게시 (태블릿에서 내려받기)
-        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        if: env.WORKBOOK_KEYSTORE != '' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
