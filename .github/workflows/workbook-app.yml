@@ -4,6 +4,8 @@ on:
   push:
     paths: ['workbook-app/**', '.github/workflows/workbook-app.yml']
   workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -24,3 +26,12 @@ jobs:
         with:
           name: workbook-debug-apk
           path: workbook-app/app/build/outputs/apk/debug/app-debug.apk
+      - name: Release 에 APK 게시 (태블릿에서 내려받기)
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk workbook-app.apk
+          gh release create "workbook-app-${{ github.run_number }}" workbook-app.apk \
+            --title "하루 워크북 #${{ github.run_number }}" \
+            --notes "debug APK (${{ github.sha }})" --prerelease --target "${{ github.sha }}"
