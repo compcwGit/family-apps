@@ -290,7 +290,7 @@ private fun Shelf(lib: Library, onOpen: (Book) -> Unit) {
                     Box(
                         Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)).clickable { if (!busy) picked = b }
                             .semantics { contentDescription = "${b.title} 책 관리" },
-                        contentAlignment = Alignment.Center,
+                        contentAlignment = Alignment.TopCenter,
                     ) { Text("⋯", color = dim, fontSize = 20.sp) }
                 }
                 Progress(lib.place(b.id)?.percent ?: 0, fg)

@@ -93,7 +93,12 @@ tap "=관리"; sleep 2; tap "백업하기"; shot 26b-save 4; tap "=save"; shot 2
 adb shell "find /sdcard/ -name '*서재*json' 2>/dev/null"
 adb shell run-as $P cat shared_prefs/reader.xml > before.xml
 adb shell pm clear $P; adb shell am start -W -n $P/.MainActivity; sleep 6
-tap "=관리"; sleep 2; tap "되돌리기"; sleep 4; tap "우리집서재_백업"; shot 26d-restored 5
+BK=$(adb shell "ls /sdcard/Download" | tr -d '\r' | grep 서재 | head -1)
+printf '{"app":"우리집 서재","version":1,"data":{"rate":150,"notes_aaaa":"[{}]"}}' > broken.json
+adb push broken.json /sdcard/Download/broken.json; adb shell content call --uri content://media --method scan_volume --arg external_primary > /dev/null; sleep 3
+tap "=관리"; sleep 2; tap "되돌리기"; sleep 4; tap "=broken.json"; sleep 5
+echo "BROKEN $(text | grep -c '바뀐 것은 없어요') $(adb shell run-as $P cat shared_prefs/reader.xml 2>/dev/null | grep -c rate)"
+tap "=관리"; sleep 2; tap "되돌리기"; sleep 4; tap "=$BK"; shot 26d-restored 5
 adb shell run-as $P cat shared_prefs/reader.xml > after.xml
 python3 - <<'PY'
 import re
