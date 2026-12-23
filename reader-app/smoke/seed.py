@@ -35,3 +35,17 @@ prefs = f"<?xml version='1.0' encoding='utf-8' standalone='yes' ?><map><string n
 with tarfile.open('seed.tar', 'w') as t:
     for name, data in (('files/books/aaaa.epub', b.getvalue()), ('files/books/bbbb.pdf', pdf), ('shared_prefs/reader.xml', prefs.encode())):
         i = tarfile.TarInfo(name); i.size = len(data); i.mode = 0o660; t.addfile(i, io.BytesIO(data))
+
+# '폴더 고르기' 시험용
+name = '시험 책'.encode()
+open('pick.pdf', 'wb').write(pdf)
+def titled(t):
+    o = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(b.getvalue())) as i, zipfile.ZipFile(o, 'w', zipfile.ZIP_DEFLATED) as z:
+        for n in i.namelist():
+            z.writestr(n, i.read(n).replace(name, t.encode()))
+    return o.getvalue()
+open('pick.epub', 'wb').write(titled('둘다 책'))
+with zipfile.ZipFile('pick.zip', 'w') as z:
+    z.writestr('00_README.md', 'x')
+    z.writestr('04_EPUB/묶음.epub', titled('묶음 책'))

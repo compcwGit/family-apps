@@ -71,6 +71,12 @@ jobs:
       - run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: 업데이트 시험용 앞 버전 받기
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          T=$(gh release list -L 50 --json tagName -q '.[].tagName' | grep '^reader-app-' | grep -v -- "-${{ github.run_number }}$" | sort -t- -k3 -n | tail -1)
+          gh release download "$T" -p reader-app.apk -O reader-app/smoke/old.apk || true
       - uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34

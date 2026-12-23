@@ -54,6 +54,31 @@ adb shell input tap $((W/2)) $M; sleep 1; tap "듣기"; shot 19-speak 20
 adb shell input keyevent 3; sleep 15; adb shell dumpsys activity services $P | grep -E "ServiceRecord|isForeground" 
 adb shell am start -n $P/.MainActivity; shot 20-speak2 3
 adb logcat -d -s Reader | tail -30
+# 화면 끄고 듣기 → 멈춤
+adb shell input keyevent 26; sleep 15; adb logcat -d -s Reader | tail -3
+adb shell input keyevent 26; sleep 1; adb shell wm dismiss-keyguard; sleep 2
+tap "멈춤"; sleep 3; adb shell dumpsys activity services $P | grep -c "/.SpeakService"; shot 21-paused 1
+tap "듣기 끝"; sleep 1; adb shell input keyevent 4; sleep 2
+# 폴더 고르기: 태블릿 안 폴더로 시험(드라이브 앱은 가상 태블릿에 로그인할 수 없다)
+S=/sdcard/Download/shelf; adb shell mkdir -p "'$S/4권_묶음'" "'$S/5권_둘다'" "'$S/5살_유아_워크북'"
+adb push pick.zip "$S/4권_묶음/자료.zip"; adb push pick.epub "$S/5권_둘다/book5.epub"; adb push pick.pdf "$S/5권_둘다/book5.pdf"
+adb push pick.epub "$S/5살_유아_워크북/no.epub"; adb push run.sh "$S/5권_둘다/메모.txt"
+tap "폴더 고르기"; sleep 4; shot 22-picker 1; text | grep -oE 'text="[^"]+"' | tr '\n' ' '
+tap "shelf"; sleep 2; tap "Use this folder"; sleep 2; tap "Allow"; shot 23-synced 8
+adb shell run-as $P ls -l files/books
+tap "새 책 확인"; shot 24-again 5
+adb shell cmd connectivity airplane-mode enable; adb shell rm -rf $S
+adb shell am force-stop $P; adb shell am start -W -n $P/.MainActivity; shot 25-offline 8
+tap "묶음 책"; shot 26-open 6
+adb shell cmd connectivity airplane-mode disable; adb shell input keyevent 4; sleep 10
+# 앱 안 업데이트: 앞 버전을 깔고 새 버전 알림으로 올린다
+if [ -f old.apk ]; then
+  adb install -r -d old.apk; adb shell dumpsys package $P | grep versionCode
+  adb shell appops set $P REQUEST_INSTALL_PACKAGES allow
+  adb shell am start -W -n $P/.MainActivity; shot 27-banner 12
+  tap "업데이트"; shot 28-installer 15; tap "Update"; sleep 15; tap "Open"; shot 29-updated 5
+  adb shell dumpsys package $P | grep versionCode
+fi
 adb shell run-as $P cat shared_prefs/reader.xml
 adb shell pm list packages | grep -iE "tts|speech"
 adb logcat -d > shots/logcat.txt
