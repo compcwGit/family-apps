@@ -1,0 +1,46 @@
+/* 책 화면 공통 스타일. 값(--r-*)은 reader.js 가 설정에서 넣는다. */
+@font-face { font-family: "RMyeongjo"; font-weight: 400; src: url("nanum-myeongjo-korean-400-normal.woff2"); }
+@font-face { font-family: "RMyeongjo"; font-weight: 700; src: url("nanum-myeongjo-korean-700-normal.woff2"); }
+@font-face { font-family: "RMyeongjo"; font-weight: 400; src: url("nanum-myeongjo-latin-400-normal.woff2"); unicode-range: U+0000-00FF; }
+@font-face { font-family: "RMyeongjo"; font-weight: 700; src: url("nanum-myeongjo-latin-700-normal.woff2"); unicode-range: U+0000-00FF; }
+
+/* 사용자가 태블릿에서 추가한 글꼴 */
+@font-face { font-family: "RUser"; src: url("user-font"); }
+
+html, body {
+  margin: 0 !important; padding: 0 !important; width: 100% !important; max-width: none !important;
+  height: 100% !important; overflow: hidden !important; touch-action: none;
+  background: var(--r-bg) !important; color: var(--r-fg) !important;
+}
+#r-view { position: fixed; overflow: hidden; visibility: hidden; }
+#r-view.ready { visibility: visible; }
+#r-flow { height: 100%; column-fill: auto; will-change: transform; overflow-wrap: break-word; }
+#r-flow.anim { transition: transform .18s ease-out; }
+#r-flow a { color: var(--r-link) !important; }
+#r-flow p, #r-flow li, #r-flow dd, #r-flow blockquote { line-height: var(--r-lh) !important; orphans: 2; widows: 2; }
+#r-flow h1, #r-flow h2, #r-flow h3, #r-flow h4 { break-after: avoid; break-inside: avoid; }
+#r-flow img, #r-flow svg { max-width: 100% !important; max-height: var(--r-h) !important; object-fit: contain; break-inside: avoid; }
+#r-flow pre { white-space: pre-wrap !important; overflow-wrap: anywhere; overflow: visible !important; }
+#r-flow table { max-width: 100% !important; }
+#r-flow tr { break-inside: avoid; }
+#r-flow td, #r-flow th { overflow-wrap: break-word; }
+html.f-serif #r-flow, html.f-serif #r-flow *:not(pre):not(code) { font-family: "RMyeongjo", serif !important; }
+html.f-sans #r-flow, html.f-sans #r-flow *:not(pre):not(code) { font-family: sans-serif !important; }
+html.f-user #r-flow, html.f-user #r-flow *:not(pre):not(code) { font-family: "RUser", sans-serif !important; }
+#r-flow td code, #r-flow th code { overflow-wrap: anywhere; }
+#r-flow table.r-tight { font-size: .86em; }
+#r-flow table.r-tight * { overflow-wrap: anywhere !important; white-space: normal !important; }
+#r-flow .r-keep { break-inside: avoid; }
+/* 왼쪽 맞춤: 낱말 사이가 들쭉날쭉 벌어지지 않아 눈이 덜 피곤하다 */
+html.left #r-flow p, html.left #r-flow li, html.left #r-flow dd, html.left #r-flow blockquote { text-align: left !important; }
+/* reader.js 가 표시한 것: 흰 상자(r-box)는 바탕색에 어울리게, 흐린 회색 글자(r-dim)는 읽히게 */
+#r-flow .r-box { background: var(--r-box) !important; }
+#r-flow .r-dim { color: var(--r-dim) !important; }
+#r-flow .r-box:not(.r-dim) { color: var(--r-fg) !important; }
+/* 따뜻한 빛: 화면 전체에 호박색을 곱한다 */
+#r-warm { position: fixed; inset: 0; pointer-events: none; mix-blend-mode: multiply; background: var(--r-warm); }
+/* 밤: 책이 정한 색 대신 어두운 바탕에 맞춘 색 */
+html.night #r-flow, html.night #r-flow *:not(a) { color: var(--r-fg) !important; border-color: #4a4642 !important; }
+html.night #r-flow *:not(img):not(svg):not(svg *):not(.r-box) { background: transparent !important; }
+html.night #r-flow th { background: var(--r-box) !important; }
+html.night #r-flow img { filter: brightness(.8); }

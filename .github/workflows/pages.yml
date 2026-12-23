@@ -8,7 +8,7 @@ on:
   # external 배포가 막히면: Settings → Environments → github-pages → Deployment branches 에 external 추가
   push:
     branches: [main, external]
-    paths-ignore: ['docs/**', '**/*.md']
+    paths-ignore: ['docs/**', '**/*.md', 'reader-app/**', '.github/workflows/reader-app.yml']
   workflow_dispatch:
 
 permissions:

@@ -4,7 +4,7 @@ name: Windows EXE
 on:
   push:
     branches: [main]
-    paths-ignore: ['docs/**', '**/*.md']
+    paths-ignore: ['docs/**', '**/*.md', 'reader-app/**', '.github/workflows/reader-app.yml']
   workflow_dispatch:
 
 jobs:

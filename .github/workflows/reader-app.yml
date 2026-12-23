@@ -1,0 +1,59 @@
+# 우리집 서재(reader-app, 네이티브 안드로이드) APK 빌드 — main·external 이면 Releases 에 올린다
+name: Reader App APK
+on:
+  push:
+    paths: ['reader-app/**', '!reader-app/**/*.md', '.github/workflows/reader-app.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: reader-app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.9
+      - name: 서명 키 준비·확인
+        env:
+          KS_B64: ${{ secrets.WORKBOOK_KEYSTORE_B64 }}
+          KS_PW: ${{ secrets.WORKBOOK_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KS_B64" ] || [ -z "$KS_PW" ]; then echo "::error::서명 키 Secrets 가 없습니다"; exit 1; fi
+          echo "$KS_B64" | base64 -di > "$RUNNER_TEMP/workbook.keystore" || { echo "::error::WORKBOOK_KEYSTORE_B64 를 풀 수 없습니다(복사가 잘못됨)"; exit 1; }
+          keytool -list -keystore "$RUNNER_TEMP/workbook.keystore" -storepass:env KS_PW -alias workbook > /dev/null 2>&1 \
+            || { echo "::error::비밀번호가 맞지 않거나 키 파일이 잘못됐습니다"; exit 1; }
+          echo "::notice::서명 키 확인됨"
+          echo "WORKBOOK_KEYSTORE=$RUNNER_TEMP/workbook.keystore" >> "$GITHUB_ENV"
+      - name: 빌드
+        env:
+          WORKBOOK_KEYSTORE_PASSWORD: ${{ secrets.WORKBOOK_KEYSTORE_PASSWORD }}
+        run: |
+          set -o pipefail
+          gradle assembleDebug --no-daemon -Pvcode=${{ github.run_number }} 2>&1 | tee build.log || {
+            grep -E '^e: |error:|What went wrong' -A1 build.log | grep -v '^--' | head -30 | while read -r l; do echo "::error::$l"; done; exit 1; }
+      - name: APK 서명 확인
+        run: |
+          S=$(ls -d "$ANDROID_HOME"/build-tools/* | tail -1)/apksigner
+          "$S" verify --print-certs app/build/outputs/apk/debug/app-debug.apk | grep -E 'DN|SHA-256' | tee sig.txt
+          grep -q 'CN=workbook' sig.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: reader-debug-apk
+          path: reader-app/app/build/outputs/apk/debug/app-debug.apk
+      - name: Release 에 APK 게시
+        if: github.ref_name == 'main' || github.ref_name == 'external'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk reader-app.apk
+          gh release create "reader-app-${{ github.run_number }}" reader-app.apk \
+            --title "우리집 서재 #${{ github.run_number }}" \
+            --notes "debug APK (${{ github.sha }})" --prerelease --target "${{ github.sha }}"
