@@ -26,6 +26,12 @@ data class Place(val chapter: Int, val off: Int, val percent: Int, val time: Lon
 
 data class Mark(val chapter: Int, val off: Int, val percent: Int, val text: String)
 
+/** 형광펜 한 줄. [start, end) 는 그 장 안의 글자 위치, color 는 0~3. */
+data class Note(
+    val id: Long, val chapter: Int, val start: Int, val end: Int,
+    val color: Int, val text: String, val memo: String, val percent: Int,
+)
+
 class SyncResult(val added: Int, val updated: Int, val failed: List<String>)
 
 /** 책 저장소. 한 번 가져온 책은 앱 안에 있어서 인터넷 없이 열린다. */
@@ -87,6 +93,31 @@ class Library(private val ctx: Context) {
         }
         sp.edit().putString("marks_$id", a.toString()).apply()
     }
+
+    fun notes(id: String): List<Note> {
+        val a = JSONArray(sp.getString("notes_$id", "[]"))
+        return (0 until a.length()).map { a.getJSONObject(it) }.map {
+            Note(
+                it.getLong("id"), it.getInt("c"), it.getInt("s"), it.getInt("e"),
+                it.getInt("k"), it.getString("t"), it.getString("m"), it.getInt("p"),
+            )
+        }
+    }
+
+    fun saveNotes(id: String, l: List<Note>) {
+        val a = JSONArray()
+        for (n in l) {
+            a.put(
+                JSONObject().put("id", n.id).put("c", n.chapter).put("s", n.start).put("e", n.end)
+                    .put("k", n.color).put("t", n.text).put("m", n.memo).put("p", n.percent),
+            )
+        }
+        sp.edit().putString("notes_$id", a.toString()).apply()
+    }
+
+    var speechRate: Int
+        get() = sp.getInt("rate", 100)
+        set(v) = sp.edit().putInt("rate", v).apply()
 
     // ---- 보기 설정 ----
     fun look(): Look = Look.from(JSONObject(sp.getString("look", "{}") ?: "{}"))

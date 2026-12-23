@@ -15,7 +15,20 @@ html, body {
 #r-view { position: fixed; overflow: hidden; visibility: hidden; }
 #r-view.ready { visibility: visible; }
 #r-flow { height: 100%; column-fill: auto; will-change: transform; overflow-wrap: break-word; }
-#r-flow.anim { transition: transform .18s ease-out; }
+#r-flow { position: relative; z-index: 0; }
+#r-marks { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; will-change: transform; mix-blend-mode: multiply; }
+html.night #r-marks { mix-blend-mode: normal; }
+#r-marks div { position: absolute; border-radius: 3px; }
+#r-marks .c0 { background: rgba(247, 205, 70, .55); }
+#r-marks .c1 { background: rgba(130, 200, 130, .5); }
+#r-marks .c2 { background: rgba(120, 180, 230, .5); }
+#r-marks .c3 { background: rgba(240, 150, 160, .5); }
+#r-marks .memo { border-bottom: 2px solid #a0522d; }
+#r-marks .hit { background: rgba(255, 150, 40, .6); }
+#r-marks .say { background: rgba(150, 140, 110, .28); }
+html.night #r-marks .c0, html.night #r-marks .c1, html.night #r-marks .c2, html.night #r-marks .c3, html.night #r-marks .hit { opacity: .55; }
+#r-marks.anim, #r-flow.anim { transition: transform .18s ease-out; }
+::selection { background: rgba(120, 160, 200, .45); }
 #r-flow a { color: var(--r-link) !important; }
 #r-flow p, #r-flow li, #r-flow dd, #r-flow blockquote { line-height: var(--r-lh) !important; orphans: 2; widows: 2; }
 #r-flow h1, #r-flow h2, #r-flow h3, #r-flow h4 { break-after: avoid; break-inside: avoid; }

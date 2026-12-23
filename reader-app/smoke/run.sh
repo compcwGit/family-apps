@@ -16,7 +16,7 @@ text() { adb shell uiautomator dump /sdcard/u.xml > /dev/null; adb shell cat /sd
 # 글자를 찾아 그 가운데를 누른다
 tap() { XY=$(text | python3 -c "
 import re,sys
-s=sys.stdin.read();m=re.search(r'text=\"[^\"]*'+re.escape(sys.argv[1])+r'[^\"]*\"[^>]*bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"',s)
+s=sys.stdin.read();m=re.search(r'(?:text|content-desc)=\"[^\"]*'+re.escape(sys.argv[1])+r'[^\"]*\"[^>]*bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"',s)
 print((int(m[1])+int(m[3]))//2,(int(m[2])+int(m[4]))//2) if m else print('NONE')" "$1"); echo "TAP $1 $XY"; [ "$XY" != NONE ] && adb shell input tap $XY; }
 adb shell am start -W -n $P/.MainActivity
 shot 1-shelf 6
@@ -35,7 +35,27 @@ tap "2장"; shot 10-ch2 3
 adb shell input keyevent 4; shot 11-shelf 3
 tap "시험 문서"; shot 12-pdf 6
 adb shell input keyevent 4; sleep 2
+# 형광펜·메모, 검색, 듣기
+adb shell settings put system user_rotation 0; sleep 3
+tap "이어 읽기"; sleep 1; adb shell input keyevent 4; sleep 2
+tap "시험 책"; sleep 5
+adb shell input swipe $((W/4)) $((H/3)) $((W/4)) $((H/3)) 900; shot 13-pick 2
+tap "초록 형광펜"; shot 14-green 2
+adb shell input tap $((W/4)) $((H/3)); shot 15-note 3
+adb shell input keyevent 4; sleep 1
+adb shell input tap $((W/2)) $M; sleep 1; tap "본문 검색"; sleep 1; tap "찾을 말"; sleep 1
+adb shell input text 12; adb shell input keyevent 66; shot 16-find 4
+tap "12번 문단"; shot 17-hit 4
+adb shell input tap $((W/2)) $M; sleep 1; tap "목차"; sleep 1; tap "형광펜 1"; shot 18-notes 2
+adb shell input keyevent 4; sleep 1
+adb shell svc wifi enable; adb shell svc data enable; sleep 12
+adb shell pm grant $P android.permission.POST_NOTIFICATIONS
+adb shell input tap $((W/2)) $M; sleep 1; tap "듣기"; shot 19-speak 20
+adb shell input keyevent 3; sleep 15; adb shell dumpsys activity services $P | grep -E "ServiceRecord|isForeground" 
+adb shell am start -n $P/.MainActivity; shot 20-speak2 3
+adb logcat -d -s Reader | tail -30
 adb shell run-as $P cat shared_prefs/reader.xml
+adb shell pm list packages | grep -iE "tts|speech"
 adb logcat -d > shots/logcat.txt
 grep -E "FATAL EXCEPTION|AndroidRuntime|chromium.*CONSOLE" -A8 shots/logcat.txt | tail -40
 adb shell pidof $P && ! grep -q "FATAL EXCEPTION" shots/logcat.txt

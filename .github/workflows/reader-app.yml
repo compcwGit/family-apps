@@ -78,9 +78,15 @@ jobs:
           arch: x86_64
           profile: pixel_c
           disable-animations: true
-          script: bash reader-app/smoke/run.sh
+          script: bash reader-app/smoke/run.sh > smoke.log 2>&1; cp smoke.log reader-app/smoke/shots/
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: reader-smoke-shots
           path: reader-app/smoke/shots
+      # TEMP
+      - if: always()
+        run: |
+          cd reader-app/smoke/shots && git init -q -b reader-smoke && git add -A
+          git -c user.name=ci -c user.email=ci@local commit -qm shots
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" reader-smoke

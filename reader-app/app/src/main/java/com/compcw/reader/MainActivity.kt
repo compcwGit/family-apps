@@ -75,7 +75,7 @@ private fun App() {
     if (s == null) {
         Shelf(lib) { b ->
             try {
-                open = Session(lib, b, lib.open(b), lib.look())
+                open = Session(ctx, lib, b, lib.open(b), lib.look())
             } catch (e: Exception) {
                 Toast.makeText(ctx, "책을 열 수 없어요. 다시 가져와 주세요.", Toast.LENGTH_LONG).show()
             }

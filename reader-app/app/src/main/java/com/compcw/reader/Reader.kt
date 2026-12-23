@@ -2,6 +2,7 @@ package com.compcw.reader
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.graphics.Color as AColor
 import android.net.Uri
@@ -68,14 +69,22 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import kotlinx.coroutines.delay
+import org.json.JSONArray
 import org.json.JSONObject
+import org.json.JSONTokener
 import java.io.ByteArrayInputStream
 import java.time.LocalTime
+
+/** 손으로 고른 글 */
+data class Picked(val s: Int, val e: Int, val text: String)
+
+/** 본문 검색 결과 한 줄 */
+data class Found(val chapter: Int, val s: Int, val e: Int, val percent: Int, val before: String, val hit: String, val after: String)
 
 private const val HOST = "book.local"
 
 /** 책 한 권을 열어 둔 상태. 웹 화면(reader.js)과 앱 사이를 잇는다. */
-class Session(private val lib: Library, val book: Book, val source: BookSource, firstLook: Look) {
+class Session(ctx: Context, private val lib: Library, val book: Book, val source: BookSource, firstLook: Look) {
     var look by mutableStateOf(firstLook)
         private set
     var chapter by mutableIntStateOf(0)
@@ -89,10 +98,50 @@ class Session(private val lib: Library, val book: Book, val source: BookSource, 
     var marks by mutableStateOf(lib.marks(book.id))
         private set
     var menu by mutableStateOf(false)
+    var notes by mutableStateOf(lib.notes(book.id))
+        private set
+    var picked by mutableStateOf<Picked?>(null)
+        private set
+    /** 눌러서 열어 본 형광펜 */
+    var opened by mutableStateOf<Long?>(null)
+    var query by mutableStateOf("")
+    var found by mutableStateOf<List<Found>>(emptyList())
+        private set
+    var finding by mutableStateOf(false)
+        private set
+    var searched by mutableStateOf(false)
+        private set
+    var needVoice by mutableStateOf(false)
     var turned by mutableIntStateOf(0) // 쪽을 옮길 때마다 늘어남(화면 꺼짐 방지용)
         private set
     var onMessage: (String) -> Unit = {}
     var onOutside: (Uri) -> Unit = {}
+
+    private var speakWhenLoaded = false
+
+    val speaker = Speaker(ctx, object : Speaker.Page {
+        override fun sentences(from: Int, done: (List<Sentence>) -> Unit) {
+            val w = web ?: return
+            w.evaluateJavascript("JSON.stringify(Reader.sentences($from))") { r ->
+                val a = runCatching { JSONArray(JSONTokener(r).nextValue() as String) }.getOrDefault(JSONArray())
+                done((0 until a.length()).map { a.getJSONObject(it) }.map { Sentence(it.getInt("s"), it.getInt("e"), it.getString("t")) })
+            }
+        }
+        override fun say(s: Sentence?) = js(if (s == null) "Reader.say()" else "Reader.say(${s.s},${s.e})")
+        override fun follow(off: Int) = js("Reader.follow($off)")
+        override fun nextChapter(): Boolean {
+            if (chapter + 1 >= source.spine.size) return false
+            load(chapter + 1, JSONObject())
+            return true
+        }
+        override fun message(text: String) = onMessage(text)
+        override fun needVoice() {
+            needVoice = true
+        }
+        override fun rateChanged(rate: Int) {
+            lib.speechRate = rate
+        }
+    }).apply { rate = lib.speechRate }
 
     private val ui = Handler(Looper.getMainLooper())
     private val total = source.weights.sum().toDouble()
@@ -104,6 +153,7 @@ class Session(private val lib: Library, val book: Book, val source: BookSource, 
 
     @Volatile private var pending = JSONObject()
     @Volatile private var lookNow = firstLook
+    @Volatile private var noteJson = JSONArray()
 
     private fun hour() = LocalTime.now().hour
     private fun lookJson() = lookNow.page(source.isImage, hour())
@@ -122,6 +172,9 @@ class Session(private val lib: Library, val book: Book, val source: BookSource, 
         pending = pos
         chapter = ch
         loaded = false
+        picked = null
+        noteJson = notesHere()
+        if (speaker.playing) speakWhenLoaded = true
         web?.loadUrl("https://$HOST/" + Uri.encode(source.spine[ch], "/"))
     }
 
@@ -177,6 +230,66 @@ class Session(private val lib: Library, val book: Book, val source: BookSource, 
         lib.saveMarks(book.id, marks)
     }
 
+    // ---- 형광펜·메모 ----
+    private fun notesHere(): JSONArray {
+        val a = JSONArray()
+        for (n in notes) {
+            if (n.chapter != chapter) continue
+            a.put(
+                JSONObject().put("id", n.id).put("s", n.start).put("e", n.end).put("color", n.color)
+                    .put("text", n.text).put("memo", n.memo.isNotEmpty()),
+            )
+        }
+        return a
+    }
+
+    private fun setNotes(l: List<Note>) {
+        notes = l.sortedWith(compareBy({ it.chapter }, { it.start }))
+        lib.saveNotes(book.id, notes)
+        noteJson = notesHere()
+        js("Reader.notes($noteJson)")
+    }
+
+    /** 고른 글에 형광펜을 칠하고 그 번호를 돌려준다. */
+    fun paint(color: Int): Long? {
+        val p = picked ?: return null
+        val n = Note(System.currentTimeMillis(), chapter, p.s, p.e, color, p.text, "", percent)
+        setNotes(notes + n)
+        unpick()
+        return n.id
+    }
+
+    fun unpick() {
+        picked = null
+        js("Reader.unselect()")
+    }
+
+    fun note(id: Long) = notes.firstOrNull { it.id == id }
+    fun edit(n: Note) = setNotes(notes.map { if (it.id == n.id) n else it })
+    fun erase(n: Note) = setNotes(notes.filterNot { it.id == n.id })
+    fun goNote(n: Note) = load(n.chapter.coerceIn(source.spine.indices), JSONObject().put("off", n.start))
+
+    fun notesText(): String = notes.joinToString("\n\n", prefix = "《${book.title}》\n\n") {
+        "“${it.text.tidy()}”" + if (it.memo.isEmpty()) "" else "\n→ ${it.memo}"
+    }
+
+    // ---- 본문 검색 ----
+    fun find(q: String) {
+        query = q
+        found = emptyList()
+        searched = false
+        if (q.isBlank() || !loaded) return
+        finding = true
+        js("Reader.find(${JSONObject.quote(q)}, ${JSONArray(source.spine)})")
+    }
+
+    fun goFound(f: Found) =
+        load(f.chapter, JSONObject().put("off", f.s).put("hit", JSONArray(listOf(f.s, f.e))))
+
+    // ---- 듣기 ----
+    fun listen() = speaker.start(off)
+    fun toggleSpeech() = speaker.toggle(off)
+
     /** 지금 위치가 속한 목차 줄 번호. 없으면 -1 */
     fun tocNow(): Int = source.toc.indexOfLast {
         val i = source.spine.indexOf(it.path)
@@ -184,6 +297,7 @@ class Session(private val lib: Library, val book: Book, val source: BookSource, 
     }
 
     fun close() {
+        speaker.release()
         web?.destroy()
         web = null
         source.close()
@@ -192,13 +306,14 @@ class Session(private val lib: Library, val book: Book, val source: BookSource, 
     /** reader.js 에서 R.xxx 로 부른다. 웹 스레드에서 불리므로 화면 일은 ui 로 넘긴다. */
     inner class Bridge {
         @JavascriptInterface
-        fun init(): String = JSONObject().put("s", lookJson()).put("pos", pending).toString()
+        fun init(): String = JSONObject().put("s", lookJson()).put("pos", pending).put("notes", noteJson).toString()
 
         @JavascriptInterface
         fun page(json: String) {
             ui.post {
                 val j = JSONObject(json)
                 if (j.getString("path") != "/" + source.spine[chapter]) return@post // 이미 떠난 장에서 늦게 온 소식
+                val moved = !loaded || j.getBoolean("user")
                 loaded = true
                 off = j.getInt("off")
                 end = j.getInt("end")
@@ -210,6 +325,12 @@ class Session(private val lib: Library, val book: Book, val source: BookSource, 
                 percent = (done * 100 / total).toInt().coerceIn(0, 100)
                 lib.savePlace(book.id, Place(chapter, off, percent, System.currentTimeMillis()))
                 turned++
+                if (speakWhenLoaded || (j.getBoolean("user") && speaker.playing)) {
+                    speakWhenLoaded = false
+                    speaker.speakFrom(off)
+                } else if (moved) {
+                    speaker.forget()
+                }
             }
         }
 
@@ -231,6 +352,38 @@ class Session(private val lib: Library, val book: Book, val source: BookSource, 
         }
 
         @JavascriptInterface
+        fun select(json: String) {
+            ui.post {
+                picked = if (json.isEmpty()) null else JSONObject(json).let { Picked(it.getInt("s"), it.getInt("e"), it.getString("text")) }
+            }
+        }
+
+        @JavascriptInterface
+        fun note(id: String) {
+            ui.post { opened = id.toLongOrNull() }
+        }
+
+        @JavascriptInterface
+        fun found(ch: Int, json: String) {
+            ui.post {
+                val a = JSONArray(json)
+                val before = source.weights.take(ch).sum()
+                found = found + (0 until a.length()).map { a.getJSONObject(it) }.map {
+                    val pct = ((before + source.weights[ch] * it.getDouble("f")) * 100 / total).toInt()
+                    Found(ch, it.getInt("s"), it.getInt("e"), pct, it.getString("a").tidy(), it.getString("h").tidy(), it.getString("z").tidy())
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun foundAll() {
+            ui.post {
+                finding = false
+                searched = true
+            }
+        }
+
+        @JavascriptInterface
         fun link(href: String) {
             ui.post {
                 val u = Uri.parse(href)
@@ -240,7 +393,7 @@ class Session(private val lib: Library, val book: Book, val source: BookSource, 
     }
 
     /** 책 안 파일과 앱의 읽기 도구만 내준다. 인터넷으로는 나가지 않는다. */
-    fun respond(ctx: android.content.Context, uri: Uri): WebResourceResponse {
+    fun respond(ctx: Context, uri: Uri): WebResourceResponse {
         val path = uri.path.orEmpty().trimStart('/')
         val res = try {
             when {
@@ -275,6 +428,9 @@ class Session(private val lib: Library, val book: Book, val source: BookSource, 
     }
 }
 
+/** 줄바꿈·겹친 빈칸을 한 칸으로 */
+fun String.tidy() = replace(Regex("\\s+"), " ")
+
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun ReaderScreen(s: Session, onBack: () -> Unit) {
@@ -290,7 +446,14 @@ fun ReaderScreen(s: Session, onBack: () -> Unit) {
     s.onMessage = { Toast.makeText(ctx, it, Toast.LENGTH_SHORT).show() }
     s.onOutside = { runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, it)) } }
 
-    BackHandler { if (s.menu) s.menu = false else onBack() }
+    BackHandler {
+        when {
+            s.menu -> s.menu = false
+            s.picked != null -> s.unpick()
+            s.speaker.open -> s.speaker.close()
+            else -> onBack()
+        }
+    }
 
     // 읽는 동안 위·아래 시스템 막대를 숨긴다
     DisposableEffect(Unit) {
@@ -309,7 +472,11 @@ fun ReaderScreen(s: Session, onBack: () -> Unit) {
         }
     }
     // 쪽을 넘긴 뒤 5분까지는 화면이 꺼지지 않게
-    LaunchedEffect(s.turned) {
+    LaunchedEffect(s.turned, s.speaker.playing) {
+        if (s.speaker.playing) { // 듣는 동안에는 화면이 꺼져도 된다
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            return@LaunchedEffect
+        }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         delay(5 * 60_000L)
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -349,6 +516,7 @@ fun ReaderScreen(s: Session, onBack: () -> Unit) {
                         isVerticalScrollBarEnabled = false
                         isHorizontalScrollBarEnabled = false
                         overScrollMode = WebView.OVER_SCROLL_NEVER
+                        setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false) // 화면이 꺼져도 읽기를 잇게
                         addJavascriptInterface(s.Bridge(), "R")
                         webViewClient = object : WebViewClient() {
                             override fun shouldInterceptRequest(v: WebView, r: WebResourceRequest) = s.respond(c, r.url)
@@ -359,6 +527,7 @@ fun ReaderScreen(s: Session, onBack: () -> Unit) {
                 },
                 onRelease = { s.close() },
             )
+            if (s.speaker.open) SpeakBar(s, Color(look.tint(th.box, hour)), Color(look.tint(th.fg, hour)))
             Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 val now = s.source.toc.getOrNull(s.tocNow())?.title ?: s.book.title
                 Text(
@@ -368,12 +537,18 @@ fun ReaderScreen(s: Session, onBack: () -> Unit) {
                 Text("  ${s.page + 1}/${s.pages}쪽 · ${s.percent}%", color = dim, fontSize = 13.sp)
             }
         }
+        val fg = Color(look.tint(th.fg, hour))
+        val box = Color(look.tint(th.box, hour))
+        if (s.picked != null && !s.menu) PickBar(s, box, fg, Modifier.align(Alignment.BottomCenter))
+        s.opened?.let { id -> s.note(id) }?.let { NoteDialog(s, it, box, fg) }
+        if (s.needVoice) VoiceDialog(box, fg) { s.needVoice = false }
         if (s.menu) ReaderMenu(s, hour, onBack)
     }
 }
 
-private enum class Panel { MAIN, TOC, LOOK }
+private enum class Panel { MAIN, TOC, LOOK, FIND }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ReaderMenu(s: Session, hour: Int, onBack: () -> Unit) {
     var panel by remember { mutableStateOf(Panel.MAIN) }
@@ -416,13 +591,19 @@ private fun ReaderMenu(s: Session, hour: Int, onBack: () -> Unit) {
                         )
                         Text("  ${if (drag >= 0) (drag * 100).toInt() else s.percent}%", color = fg, fontSize = 15.sp)
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Pill("목차 · 책갈피", fg) { panel = Panel.TOC }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Pill("목차 · 메모", fg) { panel = Panel.TOC }
+                        Pill("본문 검색", fg) { panel = Panel.FIND }
+                        Pill("듣기", fg) {
+                            s.menu = false
+                            if (s.source.isImage) s.onMessage("PDF는 읽어 줄 수 없어요") else s.listen()
+                        }
                         Pill("보기 설정", fg) { panel = Panel.LOOK }
                     }
                 }
             }
             Panel.TOC -> TocPanel(s, box, fg, dim, Modifier.align(Alignment.CenterStart))
+            Panel.FIND -> FindPanel(s, box, fg, dim, Modifier.align(Alignment.CenterStart))
             Panel.LOOK -> LookPanel(s, box, fg, dim, Modifier.align(Alignment.BottomCenter))
         }
     }
@@ -430,7 +611,7 @@ private fun ReaderMenu(s: Session, hour: Int, onBack: () -> Unit) {
 
 /** 메뉴 위를 눌러도 뒤의 책이 넘어가거나 닫히지 않게 */
 @Composable
-private fun Modifier.block(): Modifier =
+fun Modifier.block(): Modifier =
     clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
 
 @Composable
@@ -455,10 +636,11 @@ fun Pill(text: String, fg: Color, on: Boolean = false, click: () -> Unit) {
 private fun TocPanel(s: Session, box: Color, fg: Color, dim: Color, modifier: Modifier) {
     var tab by remember { mutableIntStateOf(0) }
     val now = s.tocNow()
-    Column(modifier.fillMaxHeight().widthIn(max = 460.dp).fillMaxWidth(.85f).background(box).block().padding(16.dp)) {
+    Column(modifier.fillMaxHeight().widthIn(max = 480.dp).fillMaxWidth(.85f).background(box).block().padding(16.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Pill("목차", fg, tab == 0) { tab = 0 }
             Pill("책갈피 ${s.marks.size}", fg, tab == 1) { tab = 1 }
+            Pill("형광펜 ${s.notes.size}", fg, tab == 2) { tab = 2 }
         }
         if (tab == 0) {
             if (s.source.toc.isEmpty()) Text("이 책에는 목차가 없어요.", color = dim, modifier = Modifier.padding(top = 20.dp))
@@ -474,6 +656,8 @@ private fun TocPanel(s: Session, box: Color, fg: Color, dim: Color, modifier: Mo
                     )
                 }
             }
+        } else if (tab == 2) {
+            NoteList(s, fg, dim)
         } else {
             if (s.marks.isEmpty()) Text("꽂아 둔 책갈피가 없어요.", color = dim, modifier = Modifier.padding(top = 20.dp))
             LazyColumn(Modifier.padding(top = 10.dp)) {
