@@ -243,7 +243,7 @@ class Session(ctx: Context, private val lib: Library, val book: Book, val source
         return a
     }
 
-    private fun setNotes(l: List<Note>) {
+    private fun putNotes(l: List<Note>) {
         notes = l.sortedWith(compareBy({ it.chapter }, { it.start }))
         lib.saveNotes(book.id, notes)
         noteJson = notesHere()
@@ -254,7 +254,7 @@ class Session(ctx: Context, private val lib: Library, val book: Book, val source
     fun paint(color: Int): Long? {
         val p = picked ?: return null
         val n = Note(System.currentTimeMillis(), chapter, p.s, p.e, color, p.text, "", percent)
-        setNotes(notes + n)
+        putNotes(notes + n)
         unpick()
         return n.id
     }
@@ -265,8 +265,8 @@ class Session(ctx: Context, private val lib: Library, val book: Book, val source
     }
 
     fun note(id: Long) = notes.firstOrNull { it.id == id }
-    fun edit(n: Note) = setNotes(notes.map { if (it.id == n.id) n else it })
-    fun erase(n: Note) = setNotes(notes.filterNot { it.id == n.id })
+    fun edit(n: Note) = putNotes(notes.map { if (it.id == n.id) n else it })
+    fun erase(n: Note) = putNotes(notes.filterNot { it.id == n.id })
     fun goNote(n: Note) = load(n.chapter.coerceIn(source.spine.indices), JSONObject().put("off", n.start))
 
     fun notesText(): String = notes.joinToString("\n\n", prefix = "《${book.title}》\n\n") {
