@@ -57,8 +57,6 @@ jobs:
           gh release create "reader-app-${{ github.run_number }}" reader-app.apk \
             --title "우리집 서재 #${{ github.run_number }}" \
             --notes "debug APK (${{ github.sha }})" --prerelease --target "${{ github.sha }}"
-      # TEMP
-      - run: git push "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" --delete reader-smoke
 
   # 가상 태블릿에서 켜 보기. 실패해도 Release 는 그대로 둔다(결과 확인용)
   smoke:
