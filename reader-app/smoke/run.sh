@@ -13,10 +13,11 @@ adb shell settings put secure immersive_mode_confirmations confirmed
 adb logcat -c
 shot() { sleep "${2:-3}"; adb exec-out screencap -p > "shots/$1.png"; }
 text() { adb shell uiautomator dump /sdcard/u.xml > /dev/null; adb shell cat /sdcard/u.xml; }
-# 글자를 찾아 그 가운데를 누른다
+# 글자를 찾아 그 가운데를 누른다(=를 붙이면 똑같은 글자만)
 tap() { XY=$(text | python3 -c "
 import re,sys
-s=sys.stdin.read();m=re.search(r'(?:text|content-desc)=\"[^\"]*'+re.escape(sys.argv[1])+r'[^\"]*\"[^>]*bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"',s)
+s=sys.stdin.read();a=sys.argv[1];w=re.escape(a[1:]) if a[0]=='=' else '[^\"]*'+re.escape(a)+'[^\"]*'
+m=re.search(r'(?:text|content-desc)=\"'+w+r'\"[^>]*bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"',s,re.I)
 print((int(m[1])+int(m[3]))//2,(int(m[2])+int(m[4]))//2) if m else print('NONE')" "$1"); echo "TAP $1 $XY"; [ "$XY" != NONE ] && adb shell input tap $XY; }
 adb shell am start -W -n $P/.MainActivity
 shot 1-shelf 6
@@ -60,11 +61,11 @@ adb shell input keyevent 26; sleep 1; adb shell wm dismiss-keyguard; sleep 2
 tap "멈춤"; sleep 3; adb shell dumpsys activity services $P | grep -c "/.SpeakService"; shot 21-paused 1
 tap "듣기 끝"; sleep 1; adb shell input keyevent 4; sleep 2
 # 폴더 고르기: 태블릿 안 폴더로 시험(드라이브 앱은 가상 태블릿에 로그인할 수 없다)
-S=/sdcard/Download/shelf; adb shell mkdir -p "'$S/4권_묶음'" "'$S/5권_둘다'" "'$S/5살_유아_워크북'"
+S=/sdcard/AAshelf; adb shell mkdir -p "'$S/4권_묶음'" "'$S/5권_둘다'" "'$S/5살_유아_워크북'"
 adb push pick.zip "$S/4권_묶음/자료.zip"; adb push pick.epub "$S/5권_둘다/book5.epub"; adb push pick.pdf "$S/5권_둘다/book5.pdf"
 adb push pick.epub "$S/5살_유아_워크북/no.epub"; adb push run.sh "$S/5권_둘다/메모.txt"
 tap "폴더 고르기"; sleep 4; shot 22-picker 1; text | grep -oE 'text="[^"]+"' | tr '\n' ' '
-tap "shelf"; sleep 2; tap "Use this folder"; sleep 2; tap "Allow"; shot 23-synced 8
+tap "AAshelf"; sleep 3; tap "use this folder"; sleep 3; tap "=allow"; shot 23-synced 8
 adb shell run-as $P ls -l files/books
 tap "새 책 확인"; shot 24-again 5
 adb shell cmd connectivity airplane-mode enable; adb shell rm -rf $S
