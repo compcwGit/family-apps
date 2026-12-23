@@ -18,3 +18,4 @@
 - `reader-app/**` 가 push 되면 Actions(`reader-app.yml`)가 빌드하고, main·external 이면 Releases 에 올린다. 앱은 열 때 새 번호를 확인한다.
 - 서명 키는 하루 워크북과 같은 Secrets(`WORKBOOK_KEYSTORE_B64`, `WORKBOOK_KEYSTORE_PASSWORD`). 없으면 빌드가 실패한다.
 - 저장소가 공개라 책 파일과 유료 글꼴은 넣지 않는다. 들어 있는 나눔명조는 OFL(자유 배포) 글꼴.
+- 빌드 뒤 `smoke` 가 가상 태블릿에서 앱을 켜 보고 화면을 Actions 의 `reader-smoke-shots` 로 남긴다(실제 드라이브 연결은 시험하지 못함).

@@ -43,6 +43,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -525,7 +526,13 @@ private fun LookPanel(s: Session, box: Color, fg: Color, dim: Color, modifier: M
     fun Toggle(name: String, on: Boolean, set: (Boolean) -> Unit) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { set(!on) }) {
             Text(name, color = fg, fontSize = 16.sp, modifier = Modifier.weight(1f))
-            Switch(checked = on, onCheckedChange = set)
+            Switch(
+                checked = on, onCheckedChange = set,
+                colors = SwitchDefaults.colors(
+                    checkedTrackColor = fg.copy(alpha = .75f), checkedThumbColor = box, checkedBorderColor = Color.Transparent,
+                    uncheckedTrackColor = Color.Transparent, uncheckedThumbColor = dim, uncheckedBorderColor = dim,
+                ),
+            )
         }
     }
 
