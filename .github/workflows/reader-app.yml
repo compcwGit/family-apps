@@ -57,6 +57,8 @@ jobs:
           gh release create "reader-app-${{ github.run_number }}" reader-app.apk \
             --title "우리집 서재 #${{ github.run_number }}" \
             --notes "debug APK (${{ github.sha }})" --prerelease --target "${{ github.sha }}"
+      # TEMP
+      - run: git push "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" --delete reader-smoke
 
   # 가상 태블릿에서 켜 보기. 실패해도 Release 는 그대로 둔다(결과 확인용)
   smoke:
@@ -84,15 +86,9 @@ jobs:
           arch: x86_64
           profile: pixel_c
           disable-animations: true
-          script: bash reader-app/smoke/run.sh > smoke.log 2>&1; cp smoke.log reader-app/smoke/shots/
+          script: bash reader-app/smoke/run.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: reader-smoke-shots
           path: reader-app/smoke/shots
-      # TEMP
-      - if: always()
-        run: |
-          cd reader-app/smoke/shots && git init -q -b reader-smoke && git add -A
-          git -c user.name=ci -c user.email=ci@local commit -qm shots
-          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" reader-smoke
