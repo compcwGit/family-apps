@@ -77,7 +77,7 @@ if [ -f old.apk ]; then
   adb install -r -d old.apk; adb shell dumpsys package $P | grep versionCode
   adb shell appops set $P REQUEST_INSTALL_PACKAGES allow
   adb shell am start -W -n $P/.MainActivity; shot 27-banner 12
-  tap "업데이트"; shot 28-installer 15; tap "Update"; sleep 15; tap "Open"; shot 29-updated 5
+  tap "업데이트"; shot 28-installer 15; tap "=Update"; sleep 15; tap "=Open"; shot 29-updated 5
   adb shell dumpsys package $P | grep versionCode
 fi
 adb shell run-as $P cat shared_prefs/reader.xml
