@@ -90,6 +90,3 @@ jobs:
         with:
           name: reader-smoke-shots
           path: reader-app/smoke/shots
-      # TEMP
-      - if: always()
-        run: git push "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" --delete reader-smoke
