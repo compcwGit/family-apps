@@ -34,7 +34,7 @@ data class Look(
     val rest: Boolean = true, // 20분마다 눈 쉬기 알림
     val bright: Int = -1, // 밝기 1~100, -1 = 태블릿 설정
 ) {
-    fun warmAt(hour: Int): Int = if (evening && (hour >= 19 || hour < 7)) maxOf(warm, 50) else warm
+    fun warmAt(hour: Int): Int = if (evening && (hour >= 19 || hour < 7)) maxOf(warm, 35) else warm
 
     /** 따뜻한 빛을 입힌 실제 색 */
     fun tint(c: Long, hour: Int): Long {

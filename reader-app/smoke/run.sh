@@ -9,6 +9,7 @@ adb shell "run-as $P sh -c 'cd /data/data/$P && tar xf /data/local/tmp/seed.tar'
 adb shell run-as $P ls -R files shared_prefs
 adb shell settings put system accelerometer_rotation 0
 adb shell svc wifi disable; adb shell svc data disable
+adb shell settings put secure immersive_mode_confirmations confirmed
 adb logcat -c
 shot() { sleep "${2:-3}"; adb exec-out screencap -p > "shots/$1.png"; }
 text() { adb shell uiautomator dump /sdcard/u.xml > /dev/null; adb shell cat /sdcard/u.xml; }
