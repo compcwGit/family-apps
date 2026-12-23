@@ -27,7 +27,7 @@ object Updater {
 
     /** 새 버전이 있으면 정보를, 없으면 null. 네트워크 작업이라 백그라운드에서 호출. */
     fun check(): Info? {
-        val c = open("https://api.github.com/repos/${BuildConfig.UPDATE_REPO}/releases?per_page=30")
+        val c = open("https://api.github.com/repos/${BuildConfig.UPDATE_REPO}/releases?per_page=100")
         val arr = JSONArray(c.inputStream.bufferedReader().use { it.readText() })
         var best: Info? = null
         for (i in 0 until arr.length()) {
