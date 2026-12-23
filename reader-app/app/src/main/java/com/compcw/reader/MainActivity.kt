@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -49,6 +50,8 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -57,6 +60,7 @@ import androidx.core.view.WindowCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.LocalDate
 import java.time.LocalTime
 
 class MainActivity : ComponentActivity() {
@@ -96,14 +100,17 @@ private fun Shelf(lib: Library, onOpen: (Book) -> Unit) {
     var update by remember { mutableStateOf<Updater.Info?>(null) }
 
     val hour = LocalTime.now().hour
-    val look = remember { lib.look() }
+    var look by remember { mutableStateOf(lib.look()) }
+    var hidden by remember { mutableStateOf(lib.hidden()) }
+    var manage by remember { mutableStateOf(false) }
+    var picked by remember { mutableStateOf<Book?>(null) }
     val th = Theme.of(look.theme)
     val bg = Color(look.tint(th.bg, hour))
     val fg = Color(look.tint(th.fg, hour))
     val dim = Color(look.tint(th.dim, hour))
     val box = Color(look.tint(th.box, hour))
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(look.theme) {
         val w = (ctx as ComponentActivity).window
         @Suppress("DEPRECATION")
         w.statusBarColor = bg.toArgb()
@@ -122,6 +129,7 @@ private fun Shelf(lib: Library, onOpen: (Book) -> Unit) {
         scope.launch {
             val r = withContext(Dispatchers.IO) { runCatching { work { m -> scope.launch { status = m } } } }
             books = lib.books()
+            hidden = lib.hidden()
             busy = false
             status = r.fold(
                 { x ->
@@ -158,6 +166,55 @@ private fun Shelf(lib: Library, onOpen: (Book) -> Unit) {
         if (l.isNotEmpty()) run(false) { lib.addFiles(l, it) }
     }
 
+    val saveTo = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) scope.launch {
+            status = withContext(Dispatchers.IO) { runCatching { lib.backup(uri) } }
+                .fold({ "백업했어요." }, { "백업하지 못했어요. 저장할 곳을 바꿔 다시 해 보세요." })
+        }
+    }
+    val readFrom = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            status = withContext(Dispatchers.IO) { runCatching { lib.restore(uri) } }
+                .fold({ "되돌렸어요. 책 ${it.books}권의 기록, 형광펜 ${it.notes}개를 더했어요." }, { "우리집 서재의 백업 파일이 아니거나 깨진 파일이에요. 바뀐 것은 없어요." })
+            look = lib.look()
+            books = lib.books()
+            hidden = lib.hidden()
+        }
+    }
+
+    fun putAway(b: Book, erase: Boolean) {
+        lib.hide(b, erase)
+        books = lib.books()
+        hidden = lib.hidden()
+        picked = null
+        status = if (erase) "‘${b.title}’ 을(를) 태블릿에서 지웠어요." else "‘${b.title}’ 을(를) 숨겼어요."
+    }
+
+    picked?.let { b -> BookDialog(b, box, fg, dim, { putAway(b, false) }, { putAway(b, true) }) { picked = null } }
+    if (manage) {
+        ManageDialog(
+            hidden, box, fg, dim,
+            backup = {
+                manage = false
+                saveTo.launch("우리집서재_백업_${LocalDate.now()}.json")
+            },
+            restore = {
+                manage = false
+                readFrom.launch(arrayOf("*/*"))
+            },
+            show = { h ->
+                lib.unhide(h.id)
+                books = lib.books()
+                hidden = lib.hidden()
+                if (h.erased) {
+                    manage = false
+                    if (lib.treeUri != null) run(false) { lib.sync(it) } else status = "‘파일로 추가’에서 책 파일을 다시 골라 주세요."
+                }
+            },
+            close = { manage = false },
+        )
+    }
+
     LaunchedEffect(Unit) {
         if (lib.treeUri != null) run(true) { lib.sync(it) }
         update = withContext(Dispatchers.IO) { runCatching { Updater.check() }.getOrNull() }
@@ -179,6 +236,7 @@ private fun Shelf(lib: Library, onOpen: (Book) -> Unit) {
                     if (lib.treeUri != null) Pill(if (busy) "가져오는 중…" else "새 책 확인", fg) { run(false) { lib.sync(it) } }
                     Pill("폴더 고르기", fg) { if (!busy) folder.launch(null) }
                     Pill("파일로 추가", fg) { if (!busy) files.launch(arrayOf("*/*")) }
+                    Pill("관리", fg) { if (!busy) manage = true }
                 }
                 if (status.isNotEmpty()) Text(status, color = dim, fontSize = 15.sp)
                 update?.let { u ->
@@ -198,7 +256,7 @@ private fun Shelf(lib: Library, onOpen: (Book) -> Unit) {
                         }
                     }
                 }
-                if (books.isEmpty() && !busy) {
+                if (books.isEmpty() && hidden.isEmpty() && !busy) {
                     Text(
                         "‘폴더 고르기’를 눌러 구글 드라이브의 전자책_아카이브 폴더를 골라 주세요.\n" +
                             "한 번 가져온 책은 태블릿에 저장되어 인터넷 없이도 읽을 수 있어요.\n" +
@@ -224,7 +282,17 @@ private fun Shelf(lib: Library, onOpen: (Book) -> Unit) {
         items(books, key = { it.id }) { b ->
             Column(Modifier.clickable { onOpen(b) }, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Cover(lib, b, fg, box, Modifier.fillMaxWidth())
-                Text(b.title, color = fg, fontSize = 15.sp, lineHeight = 21.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Row {
+                    Text(
+                        b.title, color = fg, fontSize = 15.sp, lineHeight = 21.sp, maxLines = 2,
+                        overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+                    )
+                    Box(
+                        Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)).clickable { if (!busy) picked = b }
+                            .semantics { contentDescription = "${b.title} 책 관리" },
+                        contentAlignment = Alignment.Center,
+                    ) { Text("⋯", color = dim, fontSize = 20.sp) }
+                }
                 Progress(lib.place(b.id)?.percent ?: 0, fg)
             }
         }

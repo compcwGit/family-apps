@@ -162,6 +162,7 @@ class Speaker(private val ctx: Context, private val page: Page) {
 
     private fun began(i: Int) {
         if (stopAt > 0 && System.currentTimeMillis() >= stopAt) {
+            Log.i("Reader", "sleep: time")
             pause()
             setSleep(0)
             return
@@ -174,6 +175,7 @@ class Speaker(private val ctx: Context, private val page: Page) {
 
     private fun chapterEnd() {
         if (timer == -1) {
+            Log.i("Reader", "sleep: chapter")
             pause()
             setSleep(0)
             return

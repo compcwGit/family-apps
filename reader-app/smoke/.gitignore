@@ -3,3 +3,5 @@ seed.tar
 app-debug.apk
 pick.*
 old.apk
+before.xml
+after.xml

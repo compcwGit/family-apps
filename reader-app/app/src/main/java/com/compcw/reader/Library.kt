@@ -32,6 +32,11 @@ data class Note(
     val color: Int, val text: String, val memo: String, val percent: Int,
 )
 
+/** 책장에서 뺀 책. erased 면 태블릿의 파일도 지웠다. */
+data class Hidden(val id: String, val title: String, val erased: Boolean)
+
+class Restored(val books: Int, val notes: Int)
+
 class SyncResult(val added: Int, val updated: Int, val failed: List<String>)
 
 /** 책 저장소. 한 번 가져온 책은 앱 안에 있어서 인터넷 없이 열린다. */
@@ -45,8 +50,14 @@ class Library(private val ctx: Context) {
         set(v) = sp.edit().putString("tree", v).apply()
 
     // ---- 책 목록 ----
-    @Synchronized
     fun books(): List<Book> {
+        val out = hidden().map { it.id }.toSet()
+        return all().filter { it.id !in out }
+    }
+
+    /** 숨긴 책까지 태블릿에 있는 책 모두 */
+    @Synchronized
+    private fun all(): List<Book> {
         val a = JSONArray(sp.getString("books", "[]"))
         return (0 until a.length()).map { a.getJSONObject(it) }
             .map { Book(it.getString("id"), it.getString("key"), it.getString("title"), it.getString("kind"), it.getString("stamp")) }
@@ -56,7 +67,7 @@ class Library(private val ctx: Context) {
 
     @Synchronized
     private fun put(b: Book) {
-        val all = books().filter { it.id != b.id } + b
+        val all = all().filter { it.id != b.id } + b
         val a = JSONArray()
         for (x in all) {
             a.put(JSONObject().put("id", x.id).put("key", x.key).put("title", x.title).put("kind", x.kind).put("stamp", x.stamp))
@@ -68,6 +79,104 @@ class Library(private val ctx: Context) {
     fun coverFile(b: Book) = File(dir, "${b.id}.jpg")
 
     fun open(b: Book): BookSource = if (b.kind == "pdf") PdfBook(bookFile(b), b.title) else Epub(bookFile(b))
+
+    // ---- 숨긴 책 ----
+    fun hidden(): List<Hidden> {
+        val a = JSONArray(sp.getString("hidden", "[]"))
+        return (0 until a.length()).map { a.getJSONObject(it) }
+            .map { Hidden(it.getString("id"), it.getString("t"), !File(dir, "${it.getString("id")}.epub").exists() && !File(dir, "${it.getString("id")}.pdf").exists()) }
+    }
+
+    @Synchronized
+    private fun saveHidden(l: List<Hidden>) {
+        val a = JSONArray()
+        for (h in l) a.put(JSONObject().put("id", h.id).put("t", h.title))
+        sp.edit().putString("hidden", a.toString()).commit()
+    }
+
+    /** 책장에서 뺀다. 형광펜·메모·읽던 자리는 남기고, 드라이브에서 다시 가져오지 않는다. */
+    fun hide(b: Book, erase: Boolean) {
+        saveHidden(hidden().filter { it.id != b.id } + Hidden(b.id, b.title, erase))
+        if (erase) {
+            bookFile(b).delete()
+            coverFile(b).delete()
+        }
+    }
+
+    fun unhide(id: String) = saveHidden(hidden().filter { it.id != id })
+
+    // ---- 백업 ----
+    private fun personal(key: String) = listOf("pos_", "marks_", "notes_").any { key.startsWith(it) }
+
+    fun backup(to: Uri) {
+        val data = JSONObject()
+        for ((k, v) in sp.all) if (personal(k) || k in listOf("look", "rate", "hidden")) data.put(k, v)
+        val j = JSONObject().put("app", BACKUP).put("version", 1).put("data", data)
+        val out = ctx.contentResolver.openOutputStream(to, "wt") ?: throw IOException("쓸 수 없음")
+        out.use { it.write(j.toString(1).toByteArray()) }
+    }
+
+    /**
+     * 백업을 지금 기록에 합친다. 지금 있는 형광펜·책갈피는 지우지 않고, 읽던 자리는 더 최근 것을 쓴다.
+     * 끝까지 문제없이 읽힌 뒤에만 저장해서, 깨진 파일이면 아무것도 바뀌지 않는다.
+     */
+    fun restore(from: Uri): Restored {
+        val text = ctx.contentResolver.openInputStream(from)?.use { String(it.readBytes()) } ?: throw IOException("열 수 없음")
+        val j = JSONObject(text)
+        require(j.getString("app") == BACKUP) { "다른 파일" }
+        val data = j.getJSONObject("data")
+        val e = sp.edit()
+        val ids = HashSet<String>()
+        var notes = 0
+        for (k in data.keys()) {
+            when {
+                k.startsWith("pos_") -> {
+                    val old = sp.getString(k, null)?.let { JSONObject(it).getLong("t") } ?: 0
+                    val new = JSONObject(data.getString(k))
+                    new.getInt("c"); new.getInt("o"); new.getInt("p")
+                    if (new.getLong("t") > old) e.putString(k, new.toString())
+                }
+                k.startsWith("notes_") -> {
+                    val (l, n) = merge(k, data.getString(k), listOf("id"), listOf("id", "c", "s", "e", "k", "t", "m", "p"))
+                    e.putString(k, l.toString())
+                    notes += n
+                }
+                k.startsWith("marks_") ->
+                    e.putString(k, merge(k, data.getString(k), listOf("c", "o"), listOf("c", "o", "p", "s")).first.toString())
+                k == "look" -> e.putString(k, Look.from(JSONObject(data.getString(k))).json().toString())
+                k == "rate" -> e.putInt(k, data.getInt(k).coerceIn(60, 220))
+                k == "hidden" -> {
+                    // 지금 책장에 보이는 책까지 갑자기 숨기지는 않는다
+                    val shown = books().map { it.id }.toSet()
+                    val a = merge(k, data.getString(k), listOf("id"), listOf("id", "t")).first
+                    val keep = JSONArray()
+                    for (i in 0 until a.length()) if (a.getJSONObject(i).getString("id") !in shown) keep.put(a.getJSONObject(i))
+                    e.putString(k, keep.toString())
+                }
+            }
+            if (personal(k)) ids.add(k.substringAfter('_'))
+        }
+        e.commit()
+        return Restored(ids.size, notes)
+    }
+
+    /** 지금 목록에 백업 목록을 더한다(same 이 같으면 지금 것을 둔다). 더해진 수도 돌려준다. */
+    private fun merge(key: String, backup: String, same: List<String>, need: List<String>): Pair<JSONArray, Int> {
+        val out = JSONArray(sp.getString(key, "[]"))
+        fun name(o: JSONObject) = same.joinToString(":") { o.get(it).toString() }
+        val have = (0 until out.length()).map { name(out.getJSONObject(it)) }.toMutableSet()
+        val add = JSONArray(backup)
+        var n = 0
+        for (i in 0 until add.length()) {
+            val o = add.getJSONObject(i)
+            need.forEach { o.get(it) }
+            if (have.add(name(o))) {
+                out.put(o)
+                n++
+            }
+        }
+        return out to n
+    }
 
     // ---- 읽던 자리·책갈피 ----
     fun place(id: String): Place? = sp.getString("pos_$id", null)?.let {
@@ -144,7 +253,7 @@ class Library(private val ctx: Context) {
         progress("드라이브 목록을 보는 중…")
         val files = ArrayList<Src>()
         list(tree, DocumentsContract.getTreeDocumentId(tree), "", files)
-        return take(Pick.bundles(files), progress)
+        return take(Pick.bundles(files), false, progress)
     }
 
     /** 폴더 고르기가 안 될 때 쓰는 방법: 파일을 직접 골라 넣는다. */
@@ -160,7 +269,7 @@ class Library(private val ctx: Context) {
             }
             Src(nfc(name).replace('/', '_'), size, 0, u.toString())
         }
-        return take(Pick.bundles(files), progress)
+        return take(Pick.bundles(files), true, progress)
     }
 
     private fun list(tree: Uri, docId: String, prefix: String, out: MutableList<Src>) {
@@ -202,18 +311,28 @@ class Library(private val ctx: Context) {
         }
     }
 
-    private fun take(bundles: List<Bundle>, progress: (String) -> Unit): SyncResult {
-        val have = books().associateBy { it.id }
+    /** direct: 사용자가 파일을 직접 골랐다. 숨긴 책이어도 다시 책장에 놓는다. */
+    private fun take(bundles: List<Bundle>, direct: Boolean, progress: (String) -> Unit): SyncResult {
+        val have = all().associateBy { it.id }
+        val out = hidden().map { it.id }.toSet()
         var added = 0
         var updated = 0
         val failed = ArrayList<String>()
         bundles.forEachIndexed { i, b ->
             val id = sha(b.key)
             val old = have[id]
-            if (old?.stamp == b.stamp) return@forEachIndexed
+            if (id in out && !direct) return@forEachIndexed
+            if (old?.stamp == b.stamp) {
+                if (id in out) {
+                    unhide(id)
+                    added++
+                }
+                return@forEachIndexed
+            }
             progress("${i + 1}/${bundles.size} ${b.key} 받는 중…")
             if (b.files.any { f -> runCatching { store(id, b, f) }.getOrDefault(false) }) {
-                if (old == null) added++ else updated++
+                if (id in out) unhide(id)
+                if (old == null || id in out) added++ else updated++
             } else {
                 failed.add(b.key)
             }
@@ -280,6 +399,10 @@ class Library(private val ctx: Context) {
     private fun copy(uri: Uri, to: File) {
         val input = ctx.contentResolver.openInputStream(uri) ?: throw IOException("열 수 없음")
         input.use { i -> to.outputStream().use { o -> i.copyTo(o) } }
+    }
+
+    private companion object {
+        const val BACKUP = "우리집 서재"
     }
 
     private fun nfc(s: String) = Normalizer.normalize(s, Normalizer.Form.NFC)
